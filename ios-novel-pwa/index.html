@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="소설뷰어" />
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="stylesheet" href="./style.css" />
+  <title>말풍선 소설 뷰어</title>
+  <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <label class="btn file-btn">
+      열기
+      <input type="file" id="fileInput" accept=".txt,.epub" hidden />
+    </label>
+    <select id="chapterSelect" class="chapter-select" disabled>
+      <option>파일을 열어주세요</option>
+    </select>
+    <button id="settingsBtn" class="btn">설정</button>
+  </header>
+
+  <main id="reader" class="reader">
+    <p class="empty-guide">상단의 <strong>열기</strong>를 눌러 아이폰 '파일' 앱의 EPUB 또는 TXT 소설을 선택하세요.</p>
+  </main>
+
+  <audio id="ttsAudio" playsinline preload="auto"></audio>
+
+  <footer class="bottombar">
+    <button id="prevBtn" class="btn" disabled>이전</button>
+    <button id="playToggleBtn" class="btn primary-btn" disabled>▶ 재생</button>
+    <button id="editBlockBtn" class="btn" disabled>화자·AI</button>
+    <button id="nextBtn" class="btn" disabled>다음</button>
+  </footer>
+
+  <!-- 통합 설정 모달 (서재 / TTS·AI / 발음사전) -->
+  <div id="settingsModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <strong>서재 · TTS · 발음 사전</strong>
+        <button id="closeModalBtn" class="btn">닫기</button>
+      </div>
+
+      <div class="tab-bar">
+        <button class="tab-btn active" data-tab="library">서재</button>
+        <button class="tab-btn" data-tab="tts">TTS·AI</button>
+        <button class="tab-btn" data-tab="dict">발음사전</button>
+      </div>
+
+      <!-- 탭 1: 서재 -->
+      <section id="tab-library" class="tab-panel">
+        <div class="section-label">IndexedDB 저장된 소설</div>
+        <div id="savedBookList" class="book-list">저장된 소설이 없습니다.</div>
+      </section>
+
+      <!-- 탭 2: TTS 및 클로드 호환 AI 설정 -->
+      <section id="tab-tts" class="tab-panel hidden">
+        <label class="field-label">TTS 재생 방식</label>
+        <select id="ttsModeSelect" class="input-field">
+          <option value="api">외부 오디오 API (&lt;audio&gt; 태그 · iOS 백그라운드 권장)</option>
+          <option value="webspeech">기기 기본 음성 (API 없이 테스트용)</option>
+        </select>
+
+        <div id="apiConfigBox">
+          <label class="field-label">TTS API 엔드포인트 (예: http://127.0.0.1:8000/tts)</label>
+          <input id="ttsEndpointInput" class="input-field" type="url" placeholder="http://127.0.0.1:8000/tts" />
+
+          <label class="field-label">서버 API 키 (API_TOKEN 설정 시에만 입력)</label>
+          <input id="ttsApiKeyInput" class="input-field" type="password" placeholder="비워두기 가능" />
+
+          <div class="voice-grid">
+            <div>
+              <label class="field-label">지문 기본</label>
+              <select id="defaultNarrationProfile" class="input-field">
+                <option value="narrator">내레이터(남)</option>
+                <option value="male_a">남성 A</option>
+                <option value="male_b">남성 B(저음)</option>
+                <option value="female_a">여성 A</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label">대화 기본</label>
+              <select id="defaultSpeechProfile" class="input-field">
+                <option value="female_a">여성 A</option>
+                <option value="female_b">여성 B(차분)</option>
+                <option value="male_a">남성 A</option>
+                <option value="male_b">남성 B(저음)</option>
+                <option value="male_c">남성 C(청년)</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label">생각 기본</label>
+              <select id="defaultThoughtProfile" class="input-field">
+                <option value="male_a">남성 A</option>
+                <option value="narrator">내레이터(남)</option>
+                <option value="male_b">남성 B(저음)</option>
+                <option value="female_b">여성 B(차분)</option>
+              </select>
+            </div>
+          </div>
+
+          <label class="field-label">AI API 주소 (클로드 호환 Base URL)</label>
+          <input id="aiBaseUrlInput" class="input-field" type="url" placeholder="https://api.anthropic.com 또는 호환 게이트웨이 주소" />
+
+          <label class="field-label">AI API 키 (클로드 호환 키 · 서버 환경변수 사용 시 비워두기)</label>
+          <input id="aiApiKeyInput" class="input-field" type="password" placeholder="sk-ant-... 또는 호환 키" />
+
+          <label class="field-label">AI 모델명</label>
+          <input id="aiModelInput" class="input-field" type="text" placeholder="예: claude-3-5-haiku-latest 또는 지원 모델명" />
+        </div>
+
+        <label class="field-label">기본 재생 속도 (<span id="rateValue">1.00</span>x)</label>
+        <input id="ttsRateInput" type="range" min="0.7" max="1.6" step="0.05" value="1.0" class="range-field" />
+
+        <label class="field-label">감정 뉘앙스 강도 (<span id="emotionValue">1.00</span>x)</label>
+        <input id="emotionStrengthInput" type="range" min="0.0" max="1.5" step="0.1" value="1.0" class="range-field" />
+
+        <button id="saveSettingsBtn" class="btn primary-btn full-btn">TTS·AI 설정 저장</button>
+      </section>
+
+      <!-- 탭 3: 전역 발음 사전 -->
+      <section id="tab-dict" class="tab-panel hidden">
+        <div class="section-label">전역 발음 치환 사전</div>
+        <div class="dict-add-row">
+          <input id="dictSrcInput" class="input-field" type="text" placeholder="원문 (예: SS급)" />
+          <input id="dictDstInput" class="input-field" type="text" placeholder="읽을 발음 (예: 에스에스급)" />
+          <button id="addDictBtn" class="btn primary-btn">추가</button>
+        </div>
+        <div class="dict-actions">
+          <button id="exportBackupBtn" class="btn">사전·화자 백업</button>
+          <label class="btn">
+            백업 복원
+            <input type="file" id="importBackupInput" accept=".json" hidden />
+          </label>
+        </div>
+        <div id="dictList" class="dict-list"></div>
+      </section>
+    </div>
+  </div>
+
+  <!-- 선택 블록 화자·감정 수정 & 챕터 AI 분석 모달 -->
+  <div id="blockModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <strong>화자 · 감정 보정 & AI 분석</strong>
+        <button id="closeBlockModalBtn" class="btn">닫기</button>
+      </div>
+
+      <div id="blockPreviewText" class="block-preview">선택된 문단이 없습니다.</div>
+
+      <label class="field-label">화자 이름 (예: 철수, 주인공 · 비워두면 자동)</label>
+      <input id="blockSpeakerInput" class="input-field" type="text" placeholder="캐릭터 이름 입력" />
+
+      <div class="two-col">
+        <div>
+          <label class="field-label">목소리 프로필</label>
+          <select id="blockProfileSelect" class="input-field">
+            <option value="">기본값 사용</option>
+            <option value="narrator">내레이터 (남)</option>
+            <option value="male_a">남성 A (표준)</option>
+            <option value="male_b">남성 B (저음)</option>
+            <option value="male_c">남성 C (청년)</option>
+            <option value="female_a">여성 A (또렷)</option>
+            <option value="female_b">여성 B (차분)</option>
+          </select>
+        </div>
+        <div>
+          <label class="field-label">장면 · 감정 뉘앙스</label>
+          <select id="blockMoodSelect" class="input-field">
+            <option value="neutral">기본 (차분)</option>
+            <option value="tense">전투 · 긴박</option>
+            <option value="angry">분노 · 외침</option>
+            <option value="whisper">속삭임 · 은밀</option>
+            <option value="sad">슬픔 · 침울</option>
+            <option value="cold">냉소 · 싸늘</option>
+            <option value="thought">속마음 독백</option>
+          </select>
+        </div>
+      </div>
+
+      <label class="checkbox-row">
+        <input type="checkbox" id="applyToSpeakerCheckbox" checked />
+        <span>이 작품에서 같은 화자 이름에 이 목소리 자동 적용</span>
+      </label>
+
+      <button id="saveBlockEditBtn" class="btn primary-btn full-btn">이 문단에 적용</button>
+
+      <div class="divider"></div>
+
+      <div class="section-label">챕터 전체 AI 일괄 분석 (1회 호출)</div>
+      <p class="helper-text">현재 챕터의 대화·생각 화자와 감정을 한 번에 분석해 IndexedDB에 저장합니다. 한 번 분석한 챕터는 재호출하지 않습니다.</p>
+      <button id="runAiAnalyzeBtn" class="btn ai-btn full-btn">✨ 현재 챕터 AI 화자·감정 분석</button>
+    </div>
+  </div>
+
+  <script src="./app.js"></script>
+</body>
+</html>
