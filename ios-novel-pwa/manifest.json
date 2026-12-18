@@ -1,0 +1,8 @@
+{
+  "name": "말풍선 소설 뷰어",
+  "short_name": "소설뷰어",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#18191b",
+  "theme_color": "#18191b"
+}
